@@ -22,7 +22,14 @@ def parse_args():
     parser.add_argument("--pred_dir2", type=str, default=None, help="Model2 prediction directory (diff mode)")
     parser.add_argument("--split", type=str, default="val", help="Split file name under ImageSets (e.g. val.txt)")
     parser.add_argument("--class_name", type=str, default="Car", choices=["Car", "Pedestrian", "Cyclist"], help="Class to visualize and for diff metric; applies to all modes (default: Car)")
-    parser.add_argument("--difficulty", type=int, default=1, choices=[0, 1, 2], help="0=Easy, 1=Moderate, 2=Hard (for diff metric)")
+    parser.add_argument(
+        "--difficulty",
+        type=int,
+        nargs="+",
+        default=[1],
+        choices=[0, 1, 2],
+        help="One or more difficulty levels: 0=Easy, 1=Moderate, 2=Hard (for diff AP metric)",
+    )
     parser.add_argument("--draw", type=str, default="both", choices=["both", "gt", "pred"], help="What to draw: both=GT+pred, gt=only GT, pred=only predictions (default: both)")
     return parser.parse_args()
 
@@ -84,7 +91,9 @@ def main():
         with open(list_path, "w") as f:
             for idx in diff_ids:
                 f.write("%06d\n" % idx)
-        print("Diff frames (model1 > model2): %d written to %s" % (len(diff_ids), list_path))
+        print("Diff frames by AP (model1 > model2, difficulty=%s): %d written to %s" % (
+            ",".join([str(d) for d in args.difficulty]), len(diff_ids), list_path
+        ))
         for idx in diff_ids:
             visualize_diff_frame_for_idx(
                 kitti_root=args.kitti_root,

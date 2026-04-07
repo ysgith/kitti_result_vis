@@ -115,7 +115,7 @@ python visualize.py \
   --pred_dir1 /home/ys/project/Mono3D/MonoDETR/outputs_bk/monodetr_base2/outputs/data \
   --out_dir ./out_diff_base2our \
   --split val \
-  --difficulty 1
+  --difficulty [0, 1, 2]
 ```
 
 运行后：

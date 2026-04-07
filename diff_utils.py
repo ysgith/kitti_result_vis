@@ -1,5 +1,6 @@
 """
-Diff utilities: load GT and two prediction sets, compute per-frame TP, select frames where model1 > model2.
+Diff utilities: load GT and two prediction sets, compute per-frame AP, and
+select frames where model1 > model2 by AP.
 Reserves interface for Pedestrian/Cyclist via class_name and difficulty.
 Uses local kitti_common and kitti_eval (no MonoDETR dependency).
 """
@@ -74,6 +75,74 @@ def compute_tp_for_frame(gt_anno, dt_anno, current_class, difficulty, metric=2, 
     return tp
 
 
+def compute_ap_for_frame(gt_anno, dt_anno, current_class, difficulty, metric=2, min_overlap=0.7):
+    """
+    Compute AP (R40 style, 41 recall points from 0.0 to 1.0) for one frame.
+    """
+    gt_list = [gt_anno]
+    dt_list = [dt_anno]
+    overlaps, _, _, _ = calculate_iou_partly(gt_list, dt_list, metric, num_parts=1)
+    (gt_datas_list, dt_datas_list, ignored_gts, ignored_dets, dontcares, _, _) = _prepare_data(
+        gt_list, dt_list, current_class, difficulty, DIForDIS=True
+    )
+
+    overlap = overlaps[0]
+    gt_datas = gt_datas_list[0]
+    dt_datas = dt_datas_list[0]
+    ignored_gt = ignored_gts[0]
+    ignored_det = ignored_dets[0]
+    dc_bboxes = dontcares[0]
+
+    num_valid_gt = int(np.sum(ignored_gt == 0))
+    if num_valid_gt == 0:
+        return 0.0
+
+    if dt_datas.shape[0] == 0:
+        return 0.0
+
+    dt_scores = dt_datas[:, -1]
+    score_thresholds = np.unique(dt_scores)[::-1]
+
+    recalls = []
+    precisions = []
+    for thresh in score_thresholds:
+        tp, fp, fn, _, _ = compute_statistics_jit(
+            overlap,
+            gt_datas,
+            dt_datas,
+            ignored_gt,
+            ignored_det,
+            dc_bboxes,
+            metric,
+            min_overlap=min_overlap,
+            thresh=float(thresh),
+            compute_fp=True,
+            compute_aos=False,
+        )
+        recall = float(tp) / float(tp + fn) if (tp + fn) > 0 else 0.0
+        precision = float(tp) / float(tp + fp) if (tp + fp) > 0 else 0.0
+        recalls.append(recall)
+        precisions.append(precision)
+
+    recalls = np.array(recalls, dtype=np.float64)
+    precisions = np.array(precisions, dtype=np.float64)
+
+    order = np.argsort(recalls)
+    recalls = recalls[order]
+    precisions = precisions[order]
+
+    for i in range(precisions.shape[0] - 2, -1, -1):
+        if precisions[i] < precisions[i + 1]:
+            precisions[i] = precisions[i + 1]
+
+    recall_points = np.linspace(0.0, 1.0, 41)
+    ap_vals = []
+    for r in recall_points:
+        mask = recalls >= r
+        ap_vals.append(float(np.max(precisions[mask])) if np.any(mask) else 0.0)
+    return float(np.mean(ap_vals))
+
+
 def compute_diff_frames(
     gt_annos,
     dt_annos_1,
@@ -84,12 +153,12 @@ def compute_diff_frames(
     min_overlap=None,
 ):
     """
-    Return frame indices (in order of gt_annos) where model1 has more TPs than model2.
+    Return frame indices (in order of gt_annos) where model1 has higher AP than model2.
 
     Args:
         gt_annos, dt_annos_1, dt_annos_2: lists of anno dicts (same length).
         class_name: 'Car', 'Pedestrian', or 'Cyclist'.
-        difficulty: 0=Easy, 1=Moderate, 2=Hard.
+        difficulty: int or list[int]. 0=Easy, 1=Moderate, 2=Hard.
         metric: 0=bbox, 1=bev, 2=3d.
         min_overlap: IoU threshold; default Car 0.7, Pedestrian/Cyclist 0.5.
     Returns:
@@ -99,17 +168,29 @@ def compute_diff_frames(
     current_class = class_to_int.get(class_name, 0)
     if min_overlap is None:
         min_overlap = 0.7 if class_name == "Car" else 0.5
+    if isinstance(difficulty, (list, tuple, set, np.ndarray)):
+        difficulties = [int(d) for d in difficulty]
+    else:
+        difficulties = [int(difficulty)]
+
     diff_indices = []
     for i in range(len(gt_annos)):
-        tp1 = compute_tp_for_frame(
-            gt_annos[i], dt_annos_1[i], current_class, difficulty,
-            metric=metric, min_overlap=min_overlap
-        )
-        tp2 = compute_tp_for_frame(
-            gt_annos[i], dt_annos_2[i], current_class, difficulty,
-            metric=metric, min_overlap=min_overlap
-        )
-        if tp1 > tp2:
+        ap1_list = []
+        ap2_list = []
+        for d in difficulties:
+            ap1 = compute_ap_for_frame(
+                gt_annos[i], dt_annos_1[i], current_class, d,
+                metric=metric, min_overlap=min_overlap
+            )
+            ap2 = compute_ap_for_frame(
+                gt_annos[i], dt_annos_2[i], current_class, d,
+                metric=metric, min_overlap=min_overlap
+            )
+            ap1_list.append(ap1)
+            ap2_list.append(ap2)
+        ap1_mean = float(np.mean(ap1_list)) if len(ap1_list) > 0 else 0.0
+        ap2_mean = float(np.mean(ap2_list)) if len(ap2_list) > 0 else 0.0
+        if ap1_mean > ap2_mean:
             diff_indices.append(i)
     return diff_indices
 
