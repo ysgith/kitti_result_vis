@@ -1,6 +1,6 @@
 """
-Diff utilities: load GT and two prediction sets, compute per-frame AP, and
-select frames where model1 > model2 by AP.
+Diff utilities: load GT and two prediction sets, compute per-frame metric, and
+select frames where model1 > model2 by selected metric.
 Reserves interface for Pedestrian/Cyclist via class_name and difficulty.
 Uses local kitti_common and kitti_eval (no MonoDETR dependency).
 """
@@ -143,23 +143,108 @@ def compute_ap_for_frame(gt_anno, dt_anno, current_class, difficulty, metric=2, 
     return float(np.mean(ap_vals))
 
 
+def compute_prf_for_frame(
+    gt_anno,
+    dt_anno,
+    current_class,
+    difficulty,
+    metric=2,
+    min_overlap=0.7,
+    score_thresh=0.2,
+):
+    """
+    Compute precision/recall/f1 for one frame at a fixed detection score threshold.
+    """
+    gt_list = [gt_anno]
+    dt_list = [dt_anno]
+    overlaps, _, _, _ = calculate_iou_partly(gt_list, dt_list, metric, num_parts=1)
+    (gt_datas_list, dt_datas_list, ignored_gts, ignored_dets, dontcares, _, _) = _prepare_data(
+        gt_list, dt_list, current_class, difficulty, DIForDIS=True
+    )
+
+    overlap = overlaps[0]
+    gt_datas = gt_datas_list[0]
+    dt_datas = dt_datas_list[0]
+    ignored_gt = ignored_gts[0]
+    ignored_det = ignored_dets[0]
+    dc_bboxes = dontcares[0]
+
+    tp, fp, fn, _, _ = compute_statistics_jit(
+        overlap,
+        gt_datas,
+        dt_datas,
+        ignored_gt,
+        ignored_det,
+        dc_bboxes,
+        metric,
+        min_overlap=min_overlap,
+        thresh=float(score_thresh),
+        compute_fp=True,
+        compute_aos=False,
+    )
+    precision = float(tp) / float(tp + fp) if (tp + fp) > 0 else 0.0
+    recall = float(tp) / float(tp + fn) if (tp + fn) > 0 else 0.0
+    f1 = (2.0 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
+    return precision, recall, f1
+
+
+def compute_metric_for_frame(
+    gt_anno,
+    dt_anno,
+    current_class,
+    difficulty,
+    compare_metric="f1_score",
+    metric=2,
+    min_overlap=0.7,
+    score_thresh=0.2,
+):
+    """
+    Compute selected metric for one frame.
+    """
+    metric_name = str(compare_metric).lower()
+    if metric_name == "ap":
+        return compute_ap_for_frame(
+            gt_anno, dt_anno, current_class, difficulty, metric=metric, min_overlap=min_overlap
+        )
+    precision, recall, f1 = compute_prf_for_frame(
+        gt_anno,
+        dt_anno,
+        current_class,
+        difficulty,
+        metric=metric,
+        min_overlap=min_overlap,
+        score_thresh=score_thresh,
+    )
+    if metric_name == "precision":
+        return precision
+    if metric_name == "recall":
+        return recall
+    if metric_name == "f1_score":
+        return f1
+    raise ValueError("Unsupported compare_metric: %s" % compare_metric)
+
+
 def compute_diff_frames(
     gt_annos,
     dt_annos_1,
     dt_annos_2,
     class_name="Car",
     difficulty=1,
+    compare_metric="f1_score",
+    score_thresh=0.2,
     metric=2,
     min_overlap=None,
 ):
     """
-    Return frame indices (in order of gt_annos) where model1 has higher AP than model2.
+    Return frame indices (in order of gt_annos) where model1 has higher metric than model2.
 
     Args:
         gt_annos, dt_annos_1, dt_annos_2: lists of anno dicts (same length).
         class_name: one class string or multiple classes (list/tuple/set), each in
             {'Car', 'Pedestrian', 'Cyclist'}.
         difficulty: int or list[int]. 0=Easy, 1=Moderate, 2=Hard.
+        compare_metric: {'ap', 'precision', 'recall', 'f1_score'}.
+        score_thresh: score threshold for precision/recall/f1_score.
         metric: 0=bbox, 1=bev, 2=3d.
         min_overlap: IoU threshold; if None, uses class default
             (Car=0.7, Pedestrian/Cyclist=0.5).
@@ -177,6 +262,11 @@ def compute_diff_frames(
     if len(invalid_classes) > 0:
         raise ValueError("Unsupported classes: %s" % ",".join(invalid_classes))
 
+    metric_name = str(compare_metric).lower()
+    supported_metrics = {"ap", "precision", "recall", "f1_score"}
+    if metric_name not in supported_metrics:
+        raise ValueError("Unsupported compare_metric: %s" % compare_metric)
+
     if isinstance(difficulty, (list, tuple, set, np.ndarray)):
         difficulties = [int(d) for d in difficulty]
     else:
@@ -184,29 +274,35 @@ def compute_diff_frames(
 
     diff_indices = []
     for i in range(len(gt_annos)):
-        ap1_list = []
-        ap2_list = []
+        score1_list = []
+        score2_list = []
         for d in difficulties:
-            ap1_per_class = []
-            ap2_per_class = []
+            score1_per_class = []
+            score2_per_class = []
             for cname in class_names:
                 current_class = class_to_int[cname]
                 overlap = float(min_overlap) if min_overlap is not None else (0.7 if cname == "Car" else 0.5)
-                ap1 = compute_ap_for_frame(
+                score1 = compute_metric_for_frame(
                     gt_annos[i], dt_annos_1[i], current_class, d,
-                    metric=metric, min_overlap=overlap
+                    compare_metric=metric_name,
+                    metric=metric,
+                    min_overlap=overlap,
+                    score_thresh=score_thresh,
                 )
-                ap2 = compute_ap_for_frame(
+                score2 = compute_metric_for_frame(
                     gt_annos[i], dt_annos_2[i], current_class, d,
-                    metric=metric, min_overlap=overlap
+                    compare_metric=metric_name,
+                    metric=metric,
+                    min_overlap=overlap,
+                    score_thresh=score_thresh,
                 )
-                ap1_per_class.append(ap1)
-                ap2_per_class.append(ap2)
-            ap1_list.append(float(np.mean(ap1_per_class)) if len(ap1_per_class) > 0 else 0.0)
-            ap2_list.append(float(np.mean(ap2_per_class)) if len(ap2_per_class) > 0 else 0.0)
-        ap1_mean = float(np.mean(ap1_list)) if len(ap1_list) > 0 else 0.0
-        ap2_mean = float(np.mean(ap2_list)) if len(ap2_list) > 0 else 0.0
-        if ap1_mean > ap2_mean:
+                score1_per_class.append(score1)
+                score2_per_class.append(score2)
+            score1_list.append(float(np.mean(score1_per_class)) if len(score1_per_class) > 0 else 0.0)
+            score2_list.append(float(np.mean(score2_per_class)) if len(score2_per_class) > 0 else 0.0)
+        score1_mean = float(np.mean(score1_list)) if len(score1_list) > 0 else 0.0
+        score2_mean = float(np.mean(score2_list)) if len(score2_list) > 0 else 0.0
+        if score1_mean > score2_mean:
             diff_indices.append(i)
     return diff_indices
 
@@ -294,15 +390,21 @@ def compute_diff_frames_with_valid_ids(
     pred_dir2,
     class_name="Car",
     difficulty=1,
+    compare_metric="f1_score",
+    score_thresh=0.2,
 ):
     """
-    Convenience: load data, compute diff, return list of frame IDs (not list indices) where model1 > model2.
+    Convenience: load data, compute diff, return list of frame IDs (not list indices)
+    where model1 > model2 by selected compare metric.
     """
     gt_annos, dt_annos_1, dt_annos_2, valid_ids = load_gt_and_predictions(
         kitti_root, image_ids, pred_dir1, pred_dir2
     )
     diff_indices = compute_diff_frames(
         gt_annos, dt_annos_1, dt_annos_2,
-        class_name=class_name, difficulty=difficulty
+        class_name=class_name,
+        difficulty=difficulty,
+        compare_metric=compare_metric,
+        score_thresh=score_thresh,
     )
     return [valid_ids[i] for i in diff_indices]

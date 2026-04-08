@@ -37,6 +37,19 @@ def parse_args():
         choices=[0, 1, 2],
         help="One or more difficulty levels: 0=Easy, 1=Moderate, 2=Hard (for diff AP metric)",
     )
+    parser.add_argument(
+        "--compare_metric",
+        type=str,
+        default="f1_score",
+        choices=["ap", "precision", "recall", "f1_score"],
+        help="Diff compare metric: ap / precision / recall / f1_score (default: f1_score)",
+    )
+    parser.add_argument(
+        "--score_thresh",
+        type=float,
+        default=0.2,
+        help="Score threshold for precision/recall/f1_score in diff mode (default: 0.2)",
+    )
     parser.add_argument("--draw", type=str, default="both", choices=["both", "gt", "pred"], help="What to draw: both=GT+pred, gt=only GT, pred=only predictions (default: both)")
     return parser.parse_args()
 
@@ -93,13 +106,21 @@ def main():
             gt_annos, dt_annos_1, dt_annos_2,
             class_name=args.class_name,
             difficulty=args.difficulty,
+            compare_metric=args.compare_metric,
+            score_thresh=args.score_thresh,
         )
         diff_ids = [valid_ids[i] for i in diff_indices]
         list_path = os.path.join(args.out_dir, "diff_frames.txt")
         with open(list_path, "w") as f:
             for idx in diff_ids:
                 f.write("%06d\n" % idx)
-        print("Diff frames by AP (model1 > model2, classes=%s, difficulty=%s): %d written to %s" % (
+        metric_label = args.compare_metric.upper() if args.compare_metric != "f1_score" else "F1_score"
+        if args.compare_metric == "ap":
+            metric_desc = metric_label
+        else:
+            metric_desc = "%s@%.3f" % (metric_label, args.score_thresh)
+        print("Diff frames by %s (model1 > model2, classes=%s, difficulty=%s): %d written to %s" % (
+            metric_desc,
             ",".join(args.class_name),
             ",".join([str(d) for d in args.difficulty]), len(diff_ids), list_path
         ))

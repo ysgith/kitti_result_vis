@@ -6,7 +6,7 @@
 
 - **单帧可视化**：上方为图像 + 3D 框投影，下方为 BEV（点云 + 3D 框），真值绿色、预测红色。
 - **绘制内容**：通过 `--draw` 可选仅真值（gt）、仅预测（pred）或两者（both，默认）。
-- **Diff 模式**：按 KITTI 官方指标逐帧比较两套预测，筛选模型1 优于 模型2 的帧，对每帧按 `--draw` 生成对应图（真值+模型1/2、仅真值、或仅模型1/2）。
+- **Diff 模式**：按指定指标逐帧比较两套预测，支持 `AP / Precision / Recall / F1_score`，筛选模型1 优于 模型2 的帧，对每帧按 `--draw` 生成对应图（真值+模型1/2、仅真值、或仅模型1/2）。
 - **全量可视化（all）**：对划分文件（如 `val.txt`）中的**所有帧**依次生成可视化，可仅真值、仅某一模型预测、或真值+预测；缺帧（如无预测文件）自动跳过。
 - **接口预留**：支持 `--class_name` 多类别（Car / Pedestrian / Cyclist）和 `--difficulty`，便于扩展。
 
@@ -28,7 +28,7 @@ pip install -r requirements.txt
 ## 参数说明
 
 | 参数 | 必填 | 说明 |
-|------|------|------|
+| --- | --- | --- |
 | `--mode` | 是 | `single` 单帧 / `diff` 模型对比 / `all` 划分内所有帧 |
 | `--kitti_root` | 是 | KITTI 数据集根目录（含 `training/`、`ImageSets/`） |
 | `--out_dir` | diff / all 必填 | 输出目录（图片与 diff 时的 `diff_frames.txt`） |
@@ -38,7 +38,9 @@ pip install -r requirements.txt
 | `--pred_dir1` / `--pred_dir2` | diff 必填 | 两个模型的预测标签目录 |
 | `--split` | 否 | 划分文件名，默认 `val`（即 `ImageSets/val.txt`） |
 | `--class_name` | 否 | 可视化和 diff 指标使用的一个或多个类别（空格分隔）：Car / Pedestrian / Cyclist，默认 Car（各模式均生效） |
-| `--difficulty` | 否 | 0=Easy, 1=Moderate, 2=Hard，默认 1 |
+| `--difficulty` | 否 | 0=Easy, 1=Moderate, 2=Hard，默认 1（可传多个值） |
+| `--compare_metric` | 否 | diff 比较指标：`ap / precision / recall / f1_score`，默认 `f1_score` |
+| `--score_thresh` | 否 | diff 在 `precision/recall/f1_score` 下的 score 阈值，默认 `0.2` |
 | `--draw` | 否 | 绘制内容：`both` 真值+预测，`gt` 仅真值，`pred` 仅预测；默认 both。single/all 仅预测时需提供 `--pred_dir` |
 
 ## 可直接运行的命令示例
@@ -105,7 +107,7 @@ python visualize.py \
   --out_dir ./out_all_pred
 ```
 
-**Diff 模式**（找出模型1 优于 模型2 的帧，并为每帧生成真值+模型1、真值+模型2 两张图）：
+**Diff 模式**（默认按 `F1_score@0.2` 找出模型1 优于 模型2 的帧，并为每帧生成真值+模型1、真值+模型2 两张图）：
 
 ```bash
 python visualize.py \
@@ -113,9 +115,24 @@ python visualize.py \
   --kitti_root /media/data/dataset/KITTIDataset \
   --pred_dir2 /home/ys/project/Mono3D/MonoDETR/outputs/hybrid_encoder_depth_mid_add_mixup3d_conv_norm_map_geo_un_1/outputs/data \
   --pred_dir1 /home/ys/project/Mono3D/MonoDETR/outputs_bk/monodetr_base2/outputs/data \
-  --out_dir ./out_diff_base2our \
+  --out_dir ./out_diff_base2our2 \
   --split val \
-  --difficulty [0, 1, 2]
+  --difficulty 0 1 2 \
+  --compare_metric f1_score \
+  --score_thresh 0.2
+  --class_name Car Pedestrian Cyclist
+```
+
+如需保持旧行为（按 AP 比较），可显式指定：
+
+```bash
+python visualize.py \
+  --mode diff \
+  --kitti_root /media/data/dataset/KITTIDataset \
+  --pred_dir1 /path/to/model1_predictions \
+  --pred_dir2 /path/to/model2_predictions \
+  --out_dir ./out_diff_ap \
+  --compare_metric ap
 ```
 
 运行后：
@@ -130,7 +147,7 @@ python visualize.py \
 
 - `visualize.py`：主入口，解析参数并调用单帧 / diff 流程。
 - `vis_utils.py`：`load_frame_data`、`draw_boxes_on_image`、`draw_bev_with_pointcloud`、`visualize_single_frame` 等可视化函数。
-- `diff_utils.py`：`load_gt_and_predictions`、`compute_tp_for_frame`、`compute_diff_frames`、`visualize_diff_frame_for_idx` 等 diff 与逐帧 TP 计算。
+- `diff_utils.py`：`load_gt_and_predictions`、`compute_tp_for_frame`、`compute_diff_frames`、`visualize_diff_frame_for_idx` 等 diff 与逐帧指标计算。
 - `kitti_utils.py`：本地 KITTI 工具（Object3d、Calibration、读 label/calib）。
 - `kitti_common.py`：KITTI 标签格式读写（`get_label_anno`、`get_label_annos`）。
 - `kitti_eval.py`：KITTI 风格评测（逐帧 IoU 匹配、TP 计算，CPU 实现）。
