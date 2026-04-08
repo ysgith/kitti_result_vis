@@ -157,17 +157,26 @@ def compute_diff_frames(
 
     Args:
         gt_annos, dt_annos_1, dt_annos_2: lists of anno dicts (same length).
-        class_name: 'Car', 'Pedestrian', or 'Cyclist'.
+        class_name: one class string or multiple classes (list/tuple/set), each in
+            {'Car', 'Pedestrian', 'Cyclist'}.
         difficulty: int or list[int]. 0=Easy, 1=Moderate, 2=Hard.
         metric: 0=bbox, 1=bev, 2=3d.
-        min_overlap: IoU threshold; default Car 0.7, Pedestrian/Cyclist 0.5.
+        min_overlap: IoU threshold; if None, uses class default
+            (Car=0.7, Pedestrian/Cyclist=0.5).
     Returns:
         list of indices into gt_annos (not frame IDs; caller must map to image_ids via valid_ids).
     """
     class_to_int = {"Car": 0, "Pedestrian": 1, "Cyclist": 2}
-    current_class = class_to_int.get(class_name, 0)
-    if min_overlap is None:
-        min_overlap = 0.7 if class_name == "Car" else 0.5
+    if isinstance(class_name, str):
+        class_names = [class_name]
+    else:
+        class_names = [str(c) for c in class_name]
+    if len(class_names) == 0:
+        class_names = ["Car"]
+    invalid_classes = [c for c in class_names if c not in class_to_int]
+    if len(invalid_classes) > 0:
+        raise ValueError("Unsupported classes: %s" % ",".join(invalid_classes))
+
     if isinstance(difficulty, (list, tuple, set, np.ndarray)):
         difficulties = [int(d) for d in difficulty]
     else:
@@ -178,16 +187,23 @@ def compute_diff_frames(
         ap1_list = []
         ap2_list = []
         for d in difficulties:
-            ap1 = compute_ap_for_frame(
-                gt_annos[i], dt_annos_1[i], current_class, d,
-                metric=metric, min_overlap=min_overlap
-            )
-            ap2 = compute_ap_for_frame(
-                gt_annos[i], dt_annos_2[i], current_class, d,
-                metric=metric, min_overlap=min_overlap
-            )
-            ap1_list.append(ap1)
-            ap2_list.append(ap2)
+            ap1_per_class = []
+            ap2_per_class = []
+            for cname in class_names:
+                current_class = class_to_int[cname]
+                overlap = float(min_overlap) if min_overlap is not None else (0.7 if cname == "Car" else 0.5)
+                ap1 = compute_ap_for_frame(
+                    gt_annos[i], dt_annos_1[i], current_class, d,
+                    metric=metric, min_overlap=overlap
+                )
+                ap2 = compute_ap_for_frame(
+                    gt_annos[i], dt_annos_2[i], current_class, d,
+                    metric=metric, min_overlap=overlap
+                )
+                ap1_per_class.append(ap1)
+                ap2_per_class.append(ap2)
+            ap1_list.append(float(np.mean(ap1_per_class)) if len(ap1_per_class) > 0 else 0.0)
+            ap2_list.append(float(np.mean(ap2_per_class)) if len(ap2_per_class) > 0 else 0.0)
         ap1_mean = float(np.mean(ap1_list)) if len(ap1_list) > 0 else 0.0
         ap2_mean = float(np.mean(ap2_list)) if len(ap2_list) > 0 else 0.0
         if ap1_mean > ap2_mean:

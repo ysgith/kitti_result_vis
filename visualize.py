@@ -21,7 +21,14 @@ def parse_args():
     parser.add_argument("--pred_dir1", type=str, default=None, help="Model1 prediction directory (diff mode)")
     parser.add_argument("--pred_dir2", type=str, default=None, help="Model2 prediction directory (diff mode)")
     parser.add_argument("--split", type=str, default="val", help="Split file name under ImageSets (e.g. val.txt)")
-    parser.add_argument("--class_name", type=str, default="Car", choices=["Car", "Pedestrian", "Cyclist"], help="Class to visualize and for diff metric; applies to all modes (default: Car)")
+    parser.add_argument(
+        "--class_name",
+        type=str,
+        nargs="+",
+        default=["Car"],
+        choices=["Car", "Pedestrian", "Cyclist"],
+        help="One or more classes for visualization and diff metric; applies to all modes (default: Car)",
+    )
     parser.add_argument(
         "--difficulty",
         type=int,
@@ -36,6 +43,7 @@ def parse_args():
 
 def main():
     args = parse_args()
+    selected_classes = set(args.class_name)
     if args.mode == "single":
         if args.idx is None:
             raise ValueError("--idx required in single mode")
@@ -54,7 +62,7 @@ def main():
             velodyne_dir=args.velodyne_dir,
             draw_gt=draw_gt,
             draw_pred=draw_pred,
-            filter_classes={args.class_name},
+            filter_classes=selected_classes,
         )
         if out_path:
             import cv2
@@ -91,7 +99,8 @@ def main():
         with open(list_path, "w") as f:
             for idx in diff_ids:
                 f.write("%06d\n" % idx)
-        print("Diff frames by AP (model1 > model2, difficulty=%s): %d written to %s" % (
+        print("Diff frames by AP (model1 > model2, classes=%s, difficulty=%s): %d written to %s" % (
+            ",".join(args.class_name),
             ",".join([str(d) for d in args.difficulty]), len(diff_ids), list_path
         ))
         for idx in diff_ids:
@@ -102,7 +111,7 @@ def main():
                 pred_dir2=args.pred_dir2,
                 velodyne_dir=args.velodyne_dir,
                 out_dir=args.out_dir,
-                filter_classes={args.class_name},
+                filter_classes=selected_classes,
                 draw_mode=args.draw,
             )
         print("Saved visualization images under %s" % args.out_dir)
@@ -136,7 +145,7 @@ def main():
                     velodyne_dir=args.velodyne_dir,
                     draw_gt=draw_gt,
                     draw_pred=draw_pred,
-                    filter_classes={args.class_name},
+                    filter_classes=selected_classes,
                 )
                 out_path = os.path.join(args.out_dir, "%06d.png" % idx)
                 cv2.imwrite(out_path, img)

@@ -8,7 +8,7 @@
 - **绘制内容**：通过 `--draw` 可选仅真值（gt）、仅预测（pred）或两者（both，默认）。
 - **Diff 模式**：按 KITTI 官方指标逐帧比较两套预测，筛选模型1 优于 模型2 的帧，对每帧按 `--draw` 生成对应图（真值+模型1/2、仅真值、或仅模型1/2）。
 - **全量可视化（all）**：对划分文件（如 `val.txt`）中的**所有帧**依次生成可视化，可仅真值、仅某一模型预测、或真值+预测；缺帧（如无预测文件）自动跳过。
-- **接口预留**：支持 `--class_name`（Car / Pedestrian / Cyclist）和 `--difficulty`，便于扩展。
+- **接口预留**：支持 `--class_name` 多类别（Car / Pedestrian / Cyclist）和 `--difficulty`，便于扩展。
 
 ## 环境
 
@@ -37,7 +37,7 @@ pip install -r requirements.txt
 | `--pred_dir` | 否 | 预测标签目录（single / all 模式）；all 且 `--draw pred/both` 时必填 |
 | `--pred_dir1` / `--pred_dir2` | diff 必填 | 两个模型的预测标签目录 |
 | `--split` | 否 | 划分文件名，默认 `val`（即 `ImageSets/val.txt`） |
-| `--class_name` | 否 | 可视化和 diff 指标使用的类别：Car / Pedestrian / Cyclist，默认 Car（各模式均生效） |
+| `--class_name` | 否 | 可视化和 diff 指标使用的一个或多个类别（空格分隔）：Car / Pedestrian / Cyclist，默认 Car（各模式均生效） |
 | `--difficulty` | 否 | 0=Easy, 1=Moderate, 2=Hard，默认 1 |
 | `--draw` | 否 | 绘制内容：`both` 真值+预测，`gt` 仅真值，`pred` 仅预测；默认 both。single/all 仅预测时需提供 `--pred_dir` |
 
@@ -78,7 +78,7 @@ python visualize.py \
   --kitti_root /media/data/dataset/KITTIDataset \
   --idx 135 \
   --pred_dir /home/ys/project/Mono3D/MonoDETR/outputs_bk/monodetr_base2/outputs/data 
-  --class_name Car \
+  --class_name Car Pedestrian \
   --out_dir ./out_single
 ```
 
